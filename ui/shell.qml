@@ -15,6 +15,7 @@ ShellRoot {
     readonly property string configError: configuration.errorMessage
     property string page: ""
     property var islandItem: null
+    readonly property bool notificationsEnabled: Quickshell.env("QORA_NOTIFICATIONS") === "1"
     readonly property var selectedScreen: {
         const screens = Quickshell.screens
         const explicit = screens.find(output => output.name === shell.config.monitor)
@@ -44,7 +45,16 @@ ShellRoot {
         if (!selectedScreen || selectedFullscreen)
             return
         islandItem?.dismiss()
+        if (notificationService.item) notificationService.item.centerOpen = false
         page = page === requested ? "" : requested
+    }
+
+    function toggleNotifications() {
+        if (!notificationService.item)
+            return
+        page = ""
+        islandItem?.dismiss()
+        notificationService.item.toggleCenter()
     }
 
     onSelectedFullscreenChanged: if (selectedFullscreen) page = ""
@@ -101,11 +111,14 @@ ShellRoot {
         canNavigate: shell.workspaces.length > 1
         player: shell.player
         agentCount: agentDiscovery.detectedCount
+        notificationsAvailable: !!notificationService.item
+        unreadCount: notificationService.item?.unreadCount ?? 0
         Component.onCompleted: shell.islandItem = island
         onNavigate: direction => shell.changeWorkspace(direction)
         onOpenLauncher: shell.togglePage("launcher")
         onOpenControls: shell.togglePage("controls")
         onOpenAgents: shell.togglePage("agents")
+        onOpenNotifications: shell.toggleNotifications()
     }
 
     UtilityPanel {
@@ -117,17 +130,33 @@ ShellRoot {
         onDismissed: shell.page = ""
     }
 
+    LazyLoader {
+        id: notificationService
+        active: shell.notificationsEnabled
+        Notifications {
+            targetScreen: shell.selectedScreen
+            theme: shellTheme
+            reducedMotion: shell.config.reducedMotion
+            suppressed: shell.selectedFullscreen
+            topMargin: Math.ceil((shell.selectedScreen?.width ?? 0) < 1120 * shellTheme.scale && island.expanded
+                ? island.expandedHeight + 16 : island.compactHeight + 16)
+            sideMargin: Math.max(16, shell.config.frameThickness + 8)
+        }
+    }
+
     IpcHandler {
         target: "shell"
         function island(): void {
             if (!shell.selectedFullscreen && shell.selectedScreen) {
                 shell.page = ""
+                if (notificationService.item) notificationService.item.centerOpen = false
                 shell.islandItem.toggleKeyboard()
             }
         }
         function launcher(): void { shell.togglePage("launcher") }
         function controls(): void { shell.togglePage("controls") }
         function agents(): void { shell.togglePage("agents") }
+        function inbox(): void { shell.toggleNotifications() }
         function workspace(direction: int): void {
             if (direction === -1 || direction === 1)
                 shell.changeWorkspace(direction)
@@ -141,6 +170,8 @@ ShellRoot {
                 fullscreen: shell.selectedFullscreen,
                 page: shell.page,
                 agents: agentDiscovery.detectedCount,
+                unreadNotifications: notificationService.item?.unreadCount ?? null,
+                popups: notificationService.item?.popupCount ?? null,
                 configError: shell.configError
             })
         }

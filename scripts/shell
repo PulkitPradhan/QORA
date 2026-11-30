@@ -6,7 +6,7 @@ instance=(--path "$root/ui/shell.qml")
 
 usage() {
     cat <<'HELP'
-Usage: scripts/shell [run|start|stop|restart|status|logs|island|launcher|controls|agents]
+Usage: scripts/shell [run|start|stop|restart|status|logs|island|launcher|controls|agents|inbox]
 
 run       Run in the foreground (default)
 start     Start a background instance
@@ -18,6 +18,7 @@ island    Open or close the island with keyboard focus
 launcher  Open or close application search
 controls  Open or close quick controls
 agents    Open or close installed agent discovery
+inbox     Open or close the notification centre
 
 Set QORA_CONFIG to an absolute path to a version 1 JSON configuration.
 Set QORA_NOTIFICATIONS=1 to enable notification ownership on a free session bus.
@@ -84,6 +85,6 @@ case "${1:-run}" in
     restart) stop; start ;;
     status) exec qs list "${instance[@]}" ;;
     logs) exec qs log "${instance[@]}" --follow ;;
-    island|launcher|controls|agents) exec qs ipc "${instance[@]}" call shell "$1" ;;
+    island|launcher|controls|agents|inbox) exec qs ipc "${instance[@]}" call shell "$1" ;;
     *) usage >&2; exit 2 ;;
 esac

@@ -135,8 +135,7 @@ PanelWindow {
                         width: apps.width
                         height: 42 * panel.theme.scale
                         hoverEnabled: true
-                        textFormat: Text.PlainText
-                        text: agentRow.modelData.name
+                        text: modelData.name
                         highlighted: index === apps.currentIndex
                         onClicked: launcher.launch(modelData)
                         background: Rectangle {
@@ -154,6 +153,7 @@ PanelWindow {
                             }
                             Text {
                                 Layout.fillWidth: true
+                                textFormat: Text.PlainText
                                 text: item.text
                                 color: panel.theme.foreground
                                 elide: Text.ElideRight
