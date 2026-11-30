@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+instance=(--path "$root/ui/shell.qml")
+
+usage() {
+    cat <<'HELP'
+Usage: scripts/shell [run|start|stop|restart|status|logs]
+
+run       Run in the foreground (default)
+start     Start a background instance
+stop      Stop this checkout's instance on the current display
+restart   Restart this checkout's background instance
+status    List this checkout's instances on the current display
+logs      Follow logs for this checkout's instance
+
+Set QORA_CONFIG to an absolute path to a version 1 JSON configuration.
+Set QORA_NOTIFICATIONS=1 to enable notification ownership on a free session bus.
+HELP
+}
+
+preflight() {
+    if [[ -z ${WAYLAND_DISPLAY:-} || -z ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+        echo "A running Hyprland Wayland session is required." >&2
+        exit 1
+    fi
+    if [[ ${QORA_NOTIFICATIONS:-0} == 1 ]]; then
+        local owner
+        if ! owner=$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+            org.freedesktop.DBus NameHasOwner s org.freedesktop.Notifications) ||
+            [[ $owner != 'b false' ]]; then
+            echo "Notification ownership requires a reachable session bus with no current notification server." >&2
+            exit 1
+        fi
+    fi
+}
+
+has_instance() {
+    local instances
+    instances=$(qs list "${instance[@]}" 2>/dev/null) && [[ $instances == *'Instance '* ]]
+}
+
+start() {
+    if qs ipc "${instance[@]}" call shell state >/dev/null 2>&1; then
+        return
+    fi
+    preflight
+    qs --no-duplicate --daemonize "${instance[@]}"
+    for ((attempt=0; attempt<50; attempt++)); do
+        if qs ipc "${instance[@]}" call shell state >/dev/null 2>&1; then
+            return
+        fi
+        sleep 0.1
+    done
+    echo "The shell did not become ready. Run scripts/shell run to inspect startup output." >&2
+    return 1
+}
+
+stop() {
+    if ! has_instance; then
+        return
+    fi
+    qs kill "${instance[@]}"
+    for ((attempt=0; attempt<50; attempt++)); do
+        if ! has_instance; then
+            return
+        fi
+        sleep 0.1
+    done
+    echo "The shell did not exit within five seconds." >&2
+    return 1
+}
+
+case "${1:-run}" in
+    --help|-h) usage ;;
+    run) preflight; exec qs --no-duplicate "${instance[@]}" ;;
+    start) start ;;
+    stop) stop ;;
+    restart) stop; start ;;
+    status) exec qs list "${instance[@]}" ;;
+    logs) exec qs log "${instance[@]}" --follow ;;
+    *) usage >&2; exit 2 ;;
+esac

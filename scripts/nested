@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ ${1:-} != --private-bus ]]; then
+    exec dbus-run-session --config-file="$(dirname -- "$0")/nested-session.conf" -- "$0" --private-bus "$@"
+fi
+shift
+if [[ $# == 0 ]]; then
+    set -- "$(dirname -- "$0")/shell" run
+fi
+
+parent_display=${WAYLAND_DISPLAY:?Run this from a Wayland session}
+if [[ $parent_display != /* ]]; then
+    parent_display="${XDG_RUNTIME_DIR:?}/$parent_display"
+fi
+runtime=$(mktemp -d "${TMPDIR:-/tmp}/qora.XXXXXX")
+cleanup() {
+    if [[ -n ${compositor_pid:-} ]]; then
+        kill -TERM "$compositor_pid" 2>/dev/null || true
+        wait "$compositor_pid" 2>/dev/null || true
+    fi
+    rm -rf -- "$runtime"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+export XDG_RUNTIME_DIR="$runtime"
+unset HYPRLAND_INSTANCE_SIGNATURE WAYLAND_SOCKET DISPLAY
+cat > "$runtime/hyprland.lua" <<'LUA'
+hl.monitor({ output = "", mode = "1280x800@60", position = "auto", scale = 1 })
+hl.config({
+    misc = { disable_hyprland_logo = true, disable_splash_rendering = true,
+             background_color = "rgb(343e4c)", enable_anr_dialog = false },
+    xwayland = { enabled = false },
+})
+LUA
+WAYLAND_DISPLAY="$parent_display" Hyprland --config "$runtime/hyprland.lua" \
+    > "$runtime/hyprland.log" 2>&1 &
+compositor_pid=$!
+unset WAYLAND_DISPLAY
+for ((attempt=0; attempt<100; attempt++)); do
+    for display_socket in "$runtime"/wayland-*; do
+        [[ -S $display_socket ]] || continue
+        export WAYLAND_DISPLAY=${display_socket##*/}
+    done
+    for socket in "$runtime"/hypr/*/.socket.sock; do
+        if [[ -S $socket && -S $runtime/${WAYLAND_DISPLAY:-missing} ]]; then
+            signature=${socket%/.socket.sock}
+            export HYPRLAND_INSTANCE_SIGNATURE=${signature##*/}
+            if [[ $(hyprctl -j monitors 2>/dev/null) == *'"name"'* ]]; then
+                export QORA_NOTIFICATIONS=${QORA_NOTIFICATIONS:-1}
+                "$@"
+                exit $?
+            fi
+        fi
+    done
+    kill -0 "$compositor_pid" 2>/dev/null || break
+    sleep 0.1
+done
+tail -40 "$runtime/hyprland.log" >&2
+echo "Nested Hyprland failed to start." >&2
+exit 1
